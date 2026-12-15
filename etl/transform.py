@@ -1,33 +1,60 @@
-from __future__ import annotations
+"""案件ごとの到達段階を、初回アポ月・担当者ごとの累積件数へ変換する。"""
+from decimal import Decimal, ROUND_HALF_UP
 
 import pandas as pd
 
 
-def transform(df_raw: pd.DataFrame) -> pd.DataFrame:
-    """
-    Transform: 前処理・正規化を行い、ロード可能なスキーマに揃える。
-    既存の正規化ロジックをここへ移す。
-    """
-    df = df_raw.copy()
+FIELDS = ["opportunity_id", "appointment_date", "rep", "stage"]
+STAGES = {"appointment", "negotiation", "won"}
+COUNTS = ["num_appointments", "num_negotiations", "num_successes"]
 
-    # 例：空白除去（必要なものだけ残す）
-    df.columns = [c.strip() for c in df.columns]
 
-    # 例：必須カラムの存在チェック（運用想定として“壊れ方”を明確にする）
-    required_cols = ["date", "product", "amount"]  # ←既存に合わせて変更
-    missing = [c for c in required_cols if c not in df.columns]
-    if missing:
-        raise ValueError(f"Missing required columns: {missing}")
+def transform(raw: pd.DataFrame) -> pd.DataFrame:
+    if sorted(raw.columns) != sorted(FIELDS):
+        raise ValueError(f"入力は次の4列にしてください: {FIELDS}")
+    if raw.empty:
+        raise ValueError("入力が空です")
+    df = raw[FIELDS].apply(lambda col: col.astype("string").str.strip())
+    if df.isna().any().any() or df.eq("").any().any():
+        raise ValueError("必須項目が空です")
+    if not df["stage"].isin(STAGES).all():
+        raise ValueError("未知の進捗段階です")
+    if not df["appointment_date"].str.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}").all():
+        raise ValueError("アポ日はYYYY-MM-DDで指定してください")
+    dates = pd.to_datetime(df["appointment_date"], format="%Y-%m-%d", errors="raise")
+    if dates.isna().any():
+        raise ValueError("アポ日が不正です")
 
-    # 例：型の正規化
-    df["date"] = pd.to_datetime(df["date"], errors="coerce").dt.date
-    df["product"] = df["product"].astype(str).str.strip()
-    df["amount"] = pd.to_numeric(df["amount"], errors="coerce")
+    # 同一案件の再送分だけ取り除く。更新時刻のない相違は推測せず停止する。
+    df = df.drop_duplicates()
+    if df["opportunity_id"].duplicated().any():
+        raise ValueError("同じ案件IDに異なる内容が含まれています")
 
-    # 例：欠損の扱い（既存方針に合わせる）
-    df = df.dropna(subset=["date", "product", "amount"])
+    df["month"] = df["appointment_date"].str[:7]
+    df["num_appointments"] = 1
+    df["num_negotiations"] = df["stage"].isin(["negotiation", "won"]).astype(int)
+    df["num_successes"] = df["stage"].eq("won").astype(int)
+    return df.groupby(["month", "rep"], as_index=False)[COUNTS].sum()
 
-    # 例：並び順固定（再現性）
-    df = df.sort_values(["date", "product"]).reset_index(drop=True)
 
-    return df
+def _percent(count: int, total: int) -> str:
+    if total == 0:
+        return "対象なし"
+    pct = Decimal(int(count)) * 100 / Decimal(int(total))
+    return f"{pct.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)}%"
+
+
+def rates(appointments: int, negotiations: int, successes: int) -> tuple[str, str]:
+    """分母ゼロは実績ゼロと区別する。絞り込み後に件数を合算してから渡す。"""
+    return _percent(negotiations, appointments), _percent(successes, negotiations)
+
+
+def summarize(mart: pd.DataFrame, key: str) -> pd.DataFrame:
+    totals = mart.groupby(key, as_index=False)[COUNTS].sum()
+    ratios = [rates(*row) for row in totals[COUNTS].itertuples(index=False, name=None)]
+    totals["アポ → 商談"] = [r[0] for r in ratios]
+    totals["商談 → 成約"] = [r[1] for r in ratios]
+    return totals.rename(columns={
+        "month": "アポ月", "rep": "担当者", "num_appointments": "アポ数",
+        "num_negotiations": "商談数", "num_successes": "成約数",
+    })

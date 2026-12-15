@@ -1,53 +1,33 @@
 import argparse
-import logging
 from pathlib import Path
 
-from etl.extract import extract_all_csv  
-from etl.transform import transform_all  
-from etl.load import load_to_sqlite      
-
-logger = logging.getLogger(__name__)
-
-
-def parse_args():
-    p = argparse.ArgumentParser(description="Sales KPI ETL batch")
-    p.add_argument("--input", default="data/raw", help="raw csv directory")
-    p.add_argument("--output", default="data/processed", help="processed output directory")
-    p.add_argument("--db", default="db/app.sqlite", help="sqlite db path")
-    p.add_argument("--table", default="kpi_mart", help="destination table name")
-    return p.parse_args()
+from etl import DB, MART, RAW
+from etl.extract import extract_csv
+from etl.load import load_to_sqlite
+from etl.transform import transform, COUNTS
 
 
-def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    args = parse_args()
-
-    input_dir = Path(args.input)
-    output_dir = Path(args.output)
-    db_path = Path(args.db)
-
-    logger.info("ETL start input=%s output=%s db=%s table=%s", input_dir, output_dir, db_path, args.table)
-
-    # extract
-    df_raw = extract_all_csv(input_dir)   
-    logger.info("extract done: rows=%d cols=%d", len(df_raw), len(df_raw.columns))
-
-    # transform
-    df = transform_all(df_raw)            
-    logger.info("transform done: rows=%d cols=%d", len(df), len(df.columns))
+def run(input_dir: Path, output_dir: Path, db_path: Path, table: str = "kpi_mart"):
+    raw = extract_csv(input_dir / "activities.csv")
+    mart = transform(raw)
     output_dir.mkdir(parents=True, exist_ok=True)
-    (df
-     .to_csv(output_dir / "kpi_mart.csv", index=False)
-    )
-    logger.info("write processed: %s", output_dir / "kpi_mart.csv")
+    load_to_sqlite(mart, db_path=db_path, table_name=table)
+    mart.to_csv(output_dir / MART.name, index=False)
+    appointments, negotiations, successes = mart[COUNTS].sum()
+    print(f"入力 {len(raw)}行 / 重複 {len(raw) - appointments}行 / 集計 {len(mart)}行")
+    print(f"アポ {appointments}件 → 商談 {negotiations}件 → 成約 {successes}件")
+    return mart
 
-    # load
-    load_to_sqlite(df, db_path=db_path, table_name=args.table)  
-    logger.info("load done")
 
-    logger.info("ETL success")
-    return 0
+def main() -> None:
+    parser = argparse.ArgumentParser(description="営業活動の月別・担当者別集計")
+    parser.add_argument("--input", type=Path, default=RAW)
+    parser.add_argument("--output", type=Path, default=MART.parent)
+    parser.add_argument("--db", type=Path, default=DB)
+    parser.add_argument("--table", default="kpi_mart")
+    args = parser.parse_args()
+    run(args.input, args.output, args.db, args.table)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

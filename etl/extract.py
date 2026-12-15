@@ -1,16 +1,8 @@
-from __future__ import annotations
-
 from pathlib import Path
+
 import pandas as pd
 
 
-def extract_csv(csv_path: str | Path, *, encoding: str = "utf-8") -> pd.DataFrame:
-    """
-    Extract: CSVを読み込んで生のDataFrameを返す。
-    """
-    csv_path = Path(csv_path)
-    if not csv_path.exists():
-        raise FileNotFoundError(f"CSV not found: {csv_path}")
-
-    df = pd.read_csv(csv_path, encoding=encoding)
-    return df
+def extract_csv(csv_path: Path) -> pd.DataFrame:
+    """文字列のIDを維持し、数値や欠損への暗黙の変換を避ける。"""
+    return pd.read_csv(csv_path, encoding="utf-8-sig", dtype=str, keep_default_na=False)

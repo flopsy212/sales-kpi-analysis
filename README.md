@@ -1,110 +1,93 @@
-# 営業KPI分析プロジェクト - Sales KPI Insight
+# 営業活動の転換率を追うダッシュボード
 
-## 🎯 目的
-営業現場でよくある「数字を追っているのに結果が出ない」という課題に対し、  
-営業メンバーごとのKPIデータ（アポ数・商談数・成約率）と顧客属性（業種・企業規模・地域）を分析し、  
-成約率を左右する要因を特定することで、営業戦略や配属方針の改善に貢献することを目的としたプロジェクトです。
+「アポから商談へ進んだ割合」と「商談から成約へ進んだ割合」を、担当者と初回アポ月で比較します。
+架空の案件データをPythonで生成し、重複を検査してCSVとSQLiteに集計します。
+Streamlitで条件を切り替え、SQLで画面と同じ数字になるかを照合できます。
 
-Streamlitを用いたダッシュボードにより、営業マネージャーがKPIを俯瞰・比較し、戦略判断に活用できる仕組みを構築しました。  
-非エンジニアでも使いやすいことを重視し、軽量で即公開可能な **Streamlit** を採用しています。
+**サンプル全体では、32件のアポから16件が商談に進み、7件が成約しました。**
+商談への転換率は50.0%、商談から成約への転換率は43.8%です。
 
-## 🧑‍💻 使用技術・構成
+| 担当者 | アポ | 商談 | 成約 | アポ → 商談 | 商談 → 成約 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 12 | 8 | 3 | 66.7% | 37.5% |
+| B | 12 | 5 | 3 | 41.7% | 60.0% |
+| C | 8 | 3 | 1 | 37.5% | 33.3% |
 
-| 分類 | 使用技術 | 理由・特徴 |
-|------|-----------|-------------|
-| 言語 | Python / SQL | 分析・集計・ETL処理の基本として |
-| 可視化 | matplotlib / seaborn / Streamlit | 分析・ダッシュボードに活用 |
-| バージョン管理 | GitHub | プロジェクト管理・アウトプット |
-| ドキュメント | Qiita | 分析ストーリーと示唆の記録 |
-| インフラ | ローカル + Streamlit Cloud | シンプルに公開できる構成 |
+AとBはアポ数も成約数も同じですが、途中の商談数は8件と5件です。
+成約件数だけでは見えない違いを、段階別に確認する例です。データは説明用に設計したもので、担当者の能力や転換率の差が生じた原因は判断できません。
 
-## 🧩 ER図
+## ローカルで再現する
 
-sales (営業)
-├─ sales_id (PK)
-├─ name
-├─ age
-├─ years_of_exp
-├─ num_appointments
-├─ num_negotiations
-└─ num_successes
+検証環境は Windows、Python 3.13。リポジトリのルートで実行してください。
 
-clients (顧客)
-├─ client_id (PK)
-├─ industry
-├─ company_size
-├─ region
-└─ result (1: 成約 / 0: 失注)
+```sh
+python -m venv .venv
+```
 
-activities (営業活動ログ)
-├─ activity_id (PK)
-├─ date
-├─ sales_id (FK)
-├─ client_id (FK)
-└─ status
+Windowsのコマンドプロンプトでは `.venv\Scripts\activate.bat`、
+PowerShellでは `.\.venv\Scripts\Activate.ps1`、
+macOS / Linuxでは `source .venv/bin/activate` で仮想環境を有効にします。
+有効化できない場合は、下の `python` を `.\.venv\Scripts\python.exe` に置き換えてください。
 
-## インフラ構成図
-[CSVデータ] → [Python / pandas処理] → [Streamlitダッシュボード] → [ローカル or Cloudで公開]
+```sh
+python -m pip install -r requirements.txt
+python -m etl.generate_sample
+python -m etl.run_etl
+python -m unittest discover -s tests -v
+python -m streamlit run streamlit_app/app.py --server.address=127.0.0.1 --browser.gatherUsageStats=false
+```
 
-## 📊 分析対象データ（すべて擬似データ / 自作CSV）
+ETLの出力
 
-- `sales.csv`：営業ごとのKPI（アポ・商談・成約数＋属性）
-- `clients.csv`：顧客の業界、規模、地域、成否
-- `activities.csv`：日付別の活動履歴
+```text
+入力 33行 / 重複 1行 / 集計 6行
+アポ 32件 → 商談 16件 → 成約 7件
+```
 
-## 🔍 仮説リスト
+起動時に表示されたURLを開き、担当者を **C**、初回アポ月を **2025-02** に絞ってみてください。
+アポ2件、商談0件、成約0件になり、1段階目の率は **0.0%**、2段階目は **対象なし** です。
 
-- 営業個人の「数」ではなく「相性」が成否を分けているのでは？
-- 営業経験が短い人ほど業界ごとの向き不向きがあるのでは？
-- 午前中より午後の方がCV率が高いのでは？
+## 集計の単位と判断基準
 
-## 💡 得られた示唆（例）
+- [生成処理](etl/generate_sample.py) が毎回同じ内容の `data/raw/activities.csv` を作ります。異なる内容の既存ファイルがある場合は停止します。
+- 1行は、案件ID `opportunity_id` ごとの初回アポ日 `appointment_date`、担当者 `rep`、集計時点までの到達段階 `stage` を表します。活動履歴の行数を数えると、同じ案件で複数回商談したときに分母が増えるため、案件ごとに数えます。
+- [読み込み](etl/extract.py) と [変換](etl/transform.py) で4列を検査します。全項目が同じ再送分だけを除きます。同じIDで内容が異なる場合は最新の状態を判断できないため、処理を止めます。欠損、不正な日付、未知の段階もエラーにします。
 
-- 商談数が多い＝成約率が高い、とは限らない（むしろ逆転する場合あり）
-- 小規模企業・IT業界に対して強い営業担当が存在
-- 問い合わせ実施時間帯がCV率に影響（午後の方が高い傾向）
-- 
-## 🖥 Streamlitダッシュボード
+| 到達段階 | アポに算入 | 商談に算入 | 成約に算入 |
+| --- | :---: | :---: | :---: |
+| appointment | ○ | — | — |
+| negotiation | ○ | ○ | — |
+| won | ○ | ○ | ○ |
 
-- 営業別KPIサマリー（棒グラフ・CV率ソート）
-- 業界別成約率ヒートマップ
-- 顧客属性（業界×規模×地域）別の傾向分析
-- 時間帯別の問い合わせ成果分析
+**集計期間は初回アポ月です。** 1月のアポが2月に成約した場合も、1月分の成約に含めます。
+案件金額や決着済み案件の勝率を扱うCRM分析とは集計目的が異なります。
+ここでは未決着の商談も分母に入るので、進行中の案件がある月の転換率は今後変わり得ます。
 
-👉 **[デモはこちら](https://your-app-link)**  
-👉 ![dashboard gif](demo.gif)
+- アポ → 商談 ＝ 商談数 ÷ アポ数
+- 商談 → 成約 ＝ 成約数 ÷ 商談数
 
-## 🧠 工夫した点・チャレンジ技術
+複数月を選んだ場合は、件数を合計してから割ります。
+例えばBの商談から成約への転換率は、1月が1/1、2月が2/4です。2か月合計では3/5の60.0%になります。
+分母が0なら画面は「対象なし」、SQLは `NULL` を返します。
 
-- データスキーマ設計からKPI定義・加工までを自分で設計
-- SQL（JOIN・GROUP BY）とpandas処理を併用し、複雑な集計にも対応
-- Streamlitでインタラクティブなフィルタを導入（営業別・業界別切り替え）
-- READMEにER図・構成図・デモGIFを掲載し、ドキュメント力を強く意識
+## 出力と照合
 
-## 📂 ディレクトリ構成
+[ETL](etl/run_etl.py) が初回アポ月と担当者の組ごとに1行を作り、次の2か所に保存します。
 
-sales-kpi-analysis/
-├── data/
-│   ├── raw/              # 擬似元データ（CSV）
-│   └── processed/        # 加工後データ
-├── notebooks/
-│   └── 01_analysis.ipynb # 仮説検証・可視化用ノートブック
-├── streamlit_app/
-│   ├── app.py            # ダッシュボード本体
-│   └── components.py     # グラフ描画関数など
-├── er_diagram.png        # ER図
-├── demo.gif              # ダッシュボード操作GIF
-├── README.md
-└── requirements.txt      # pandas, streamlit など
+- `data/processed/kpi_mart.csv` を [Streamlit画面](streamlit_app/app.py) が読みます。
+- `db/app.sqlite` の `kpi_mart` 表で、月と担当者の組を主キーにし、アポ数 ≧ 商談数 ≧ 成約数 ≧ 0 を制約にしています。[保存処理](etl/load.py) は毎回1トランザクションで全件を入れ替えます。DBとCSVを同時に確定する仕組みはありません。
 
+[担当者別SQL](sql/funnel.sql) をPythonから実行して、冒頭の表と比較できます。
 
-## 📝 今後の展望
+```sh
+python -c "import sqlite3, pathlib; db=sqlite3.connect('db/app.sqlite'); print(db.execute(pathlib.Path('sql/funnel.sql').read_text(encoding='utf-8')).fetchall()); db.close()"
+```
 
-- 顧客との商談内容（テキストログ）を使った自然言語解析の導入
-- 成約予測モデルの構築（回帰/分類）
-- Looker StudioやTableauを使ったBI連携の模擬開発
+入力先や保存先を指定する場合の例です。画面と同梱SQLは下記の既定値を前提とするため、専用のサンプル表を使ってください。
+
+```sh
 python -m etl.run_etl --input data/raw --output data/processed --db db/app.sqlite --table kpi_mart
+```
 
-
-[GitHub](https://github.com/flopsy212) / [Qiita](https://qiita.com/flopsy_tech)
-
+[自動テスト](tests) では、重複と矛盾の区別、分母ゼロ、担当者別・月別の実数、再実行、
+不正な更新のロールバック、CSVとSQLの照合、画面の絞り込みと未選択を確認します。
