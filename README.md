@@ -4,9 +4,12 @@
 架空の案件データをPythonで生成し、重複を検査してCSVとSQLiteに集計します。
 Streamlitで条件を切り替え、SQLで画面と同じ数字になるかを照合できます。
 
-[実行手順](#ローカルで再現する) · [サンプル生成](etl/generate_sample.py) · [担当者別SQL](sql/funnel.sql) · [集計テスト](tests/test_etl.py)
+[実行手順](#ローカルで再現する) · [入力例の生成](etl/generate_sample.py) · [集計SQL](sql/funnel.sql) · [テスト](tests/test_etl.py)
 
-![担当Aはアポ12件から商談8件、成約3件。担当Bは12件から5件、3件。担当Cは8件から3件、1件。](docs/funnel.png)
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/funnel-mobile.png">
+  <img src="docs/funnel.png" alt="担当Aはアポ12件から商談8件、成約3件。担当Bは12件から5件、3件。担当Cは8件から3件、1件。">
+</picture>
 
 **サンプル全体では、32件のアポから16件が商談に進み、7件が成約しました。**
 商談への転換率は50.0%、商談から成約への転換率は43.8%です。
